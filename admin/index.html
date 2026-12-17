@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="pl">
 <head>
@@ -57,19 +58,26 @@ function loginView(msg = ''){
     if (r.ok) load(); else { b.disabled = false; loginView(r.error || 'Błąd logowania'); }
   };
 }
+
 const dest = d => d.type === 'locker' ? `Paczkomat ${d.id}, ${d.city}, ${d.addr}` : `Kurier: ${d.street}, ${d.zip} ${d.city}`;
+
 function card(o){
   return `<article class="order" data-id="${esc(o.id)}">
     <div class="top"><span class="id">${esc(o.id)}</span><span class="dim">${esc(when(o.createdAt))}</span><span class="badge" data-badge>${esc(o.status)}</span></div>
     <div>${esc(o.customer.name)} · <a href="mailto:${esc(o.customer.email)}" style="color:inherit">${esc(o.customer.email)}</a> · ${esc(o.customer.phone)}</div>
     <div class="items">${o.items.map(i => `<div><span>${esc(i.name)} · ${esc(i.size)}</span><span>${zl(i.price)}</span></div>`).join('')}<div><span>${esc(o.shipping.method)}</span><span>${zl(o.shipping.price)}</span></div></div>
     <div class="dim">${esc(dest(o.delivery))} · płatność: ${esc(o.payment)} · <b style="color:var(--hi)">Razem ${zl(o.total)}</b></div>
-    <div class="act"><select aria-label="Status">${STATUSES.map(s => `<option ${s === o.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
-      <label><input type="checkbox" checked> powiadom klienta e-mailem</label><button class="pri" data-save>Zapisz status</button></div>
+    <div class="act">
+      <select aria-label="Status">${STATUSES.map(s => `<option ${s === o.status ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>
+      <label><input type="checkbox" checked> powiadom klienta e-mailem</label>
+      <button class="pri" data-save>Zapisz status</button>
+      <button data-delete style="border-color:var(--red);color:var(--red)">Usuń zamówienie</button>
+    </div>
     <div class="msg" role="status"></div>
     <details><summary>Historia (${o.history.length})</summary>${o.history.map(h => `<div class="dim">${esc(when(h.at))} · ${esc(h.status)} · ${h.mail?.skipped ? 'bez e-maila' : h.mail?.ok ? 'e-mail wysłany' : 'e-mail NIE wysłany: ' + esc(h.mail?.error || '')}</div>`).join('')}</details>
   </article>`;
 }
+
 async function load(){
   const r = await api('/api/orders');
   if (r.status === 401) return loginView();
@@ -77,22 +85,77 @@ async function load(){
   toggle(true);
   app.innerHTML = r.orders.length ? r.orders.map(card).join('') : '<p class="dim">Brak zamówień.</p>';
 }
+
 app.addEventListener('click', async e => {
-  const b = e.target.closest('[data-save]'); if (!b) return;
+  const del = e.target.closest('[data-delete]');
+
+  if (del) {
+    const el = del.closest('.order');
+    const id = el.dataset.id;
+
+    if (!confirm(`Czy na pewno chcesz usunąć zamówienie ${id}? Tej operacji nie można cofnąć.`)) return;
+
+    del.disabled = true;
+    del.textContent = 'Usuwam...';
+
+    try {
+      const r = await api('/api/order-status', {
+        method: 'DELETE',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({id})
+      });
+
+      if (r.status === 401) return loginView('Sesja wygasła');
+
+      if (!r.ok) {
+        del.disabled = false;
+        del.textContent = 'Usuń zamówienie';
+        const msg = el.querySelector('.msg');
+        msg.className = 'msg bad';
+        msg.textContent = r.error || 'Nie udało się usunąć zamówienia.';
+        return;
+      }
+
+      el.remove();
+
+      if (!app.querySelector('.order')) {
+        app.innerHTML = '<p class="dim">Brak zamówień.</p>';
+      }
+    } catch (error) {
+      del.disabled = false;
+      del.textContent = 'Usuń zamówienie';
+      const msg = el.querySelector('.msg');
+      msg.className = 'msg bad';
+      msg.textContent = 'Błąd połączenia z serwerem.';
+    }
+
+    return;
+  }
+
+  const b = e.target.closest('[data-save]');
+  if (!b) return;
+
   const el = b.closest('.order'), msg = el.querySelector('.msg'), sel = el.querySelector('select'), notify = el.querySelector('input').checked;
   b.disabled = true; msg.className = 'msg'; msg.textContent = 'Zapisuję…';
+
   const r = await post('/api/order-status', {id: el.dataset.id, status: sel.value, notify});
   b.disabled = false;
+
   if (r.status === 401) return loginView('Sesja wygasła');
   if (!r.ok) { msg.className = 'msg bad'; msg.textContent = r.error || 'Błąd'; return; }
+
   el.querySelector('[data-badge]').textContent = r.order.status;
   msg.className = 'msg ' + (!notify || r.mail.ok ? 'ok' : 'bad');
   msg.textContent = !notify ? 'Status zapisany (bez e-maila).' : r.mail.ok ? 'Status zapisany, e-mail wysłany do klienta.' : 'Status zapisany, ale e-mail NIE wyszedł: ' + (r.mail.error || '');
+
   el.querySelector('details').outerHTML = `<details><summary>Historia (${r.order.history.length})</summary>${r.order.history.map(h => `<div class="dim">${esc(when(h.at))} · ${esc(h.status)} · ${h.mail?.skipped ? 'bez e-maila' : h.mail?.ok ? 'e-mail wysłany' : 'e-mail NIE wysłany'}</div>`).join('')}</details>`;
 });
+
 document.getElementById('refresh').onclick = load;
 document.getElementById('logout').onclick = async () => { await api('/api/admin-login', {method:'DELETE'}); loginView(); };
+
 load();
 </script>
 </body>
 </html>
+
