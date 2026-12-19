@@ -1,6 +1,0 @@
-{
-  "name": "mtz-shop",
-  "private": true,
-  "description": "MTZ shop: static storefront + Vercel serverless API for orders and EmailJS notifications",
-  "engines": { "node": ">=18" }
-}
